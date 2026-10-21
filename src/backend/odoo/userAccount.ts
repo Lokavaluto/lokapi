@@ -136,6 +136,21 @@ export default abstract class UserAccount extends BridgeObject {
 
 
     /**
+     * Search recipients this user account can pay, applying the
+     * administrative backend's restriction rules for this account.
+     *
+     * The recipients are bound to this user account.
+     *
+     * @param value  Search string matched against name, email, phone
+     *
+     * @returns AsyncIterable<t.IRecipient>
+     */
+    public async * searchRecipients (value: string): AsyncIterable<t.IRecipient> {
+        yield * this.parent.searchRecipients(value, this)
+    }
+
+
+    /**
      * Search all recipients without restriction rules.
      *
      * This is the per-user-account counterpart of the backend-level
@@ -159,7 +174,7 @@ export default abstract class UserAccount extends BridgeObject {
                 order: 'is_favorite desc, name',
             }, 'recipient/0')
             for (const partnerData of partners.rows) {
-                for (const recipient of this.parent.makeRecipients(partnerData)) {
+                for (const recipient of this.parent.makeRecipients(partnerData, this)) {
                     yield recipient
                 }
             }
@@ -428,6 +443,36 @@ if (import.meta.vitest) {
                 recurring_interval: 1,
             }])
             expect(sentCurrencyUri(odoo.$post)).toBe(CURRENCY_URI)
+        })
+    })
+
+    describe('UserAccount recipient searches source wallet', () => {
+
+        it('searches the recipients this account pays', async () => {
+            const { account } = makeAccount()
+            const backend = (account as any).parent
+            backend.searchRecipients = vi.fn(async function * () { yield 'recipient' })
+
+            const recipients = []
+            for await (const recipient of account.searchRecipients('bob')) {
+                recipients.push(recipient)
+            }
+
+            expect(recipients).toEqual(['recipient'])
+            expect(backend.searchRecipients).toHaveBeenCalledWith('bob', account)
+        })
+
+        it('binds all-recipient search results to this account', async () => {
+            const { account } = makeAccount()
+            const backend = (account as any).parent
+            backend.makeRecipients = vi.fn(() => ['recipient'])
+            Object.defineProperty(account, 'lccApi', {
+                value: { $get: vi.fn(async () => ({ rows: [{ name: 'Bob' }] })) },
+            })
+
+            for await (const _recipient of account.searchAllRecipients('bob')) {}
+
+            expect(backend.makeRecipients).toHaveBeenCalledWith({ name: 'Bob' }, account)
         })
     })
 }

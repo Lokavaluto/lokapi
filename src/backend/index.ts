@@ -239,13 +239,22 @@ export abstract class BackendAbstract {
      * not) and return result ordered by `favorite` and `name`.
      *
      * @param value The given string will be searched in name, email, phone
+     * @param fromUserAccount optional user account of this backend
+     *   paying the recipients: it is sent to the administrative
+     *   backend, which applies its restriction rules, and the
+     *   recipients are bound to it.
      *
      * @throws {RequestFailed, APIRequestFailed, InvalidCredentials, InvalidJson}
      *
      * @returns AsyncIterable<t.IRecipient>
      */
-    public async * searchRecipients (value: string): AsyncIterable<t.IRecipient> {
-        for await (const elt of this.searchRecipientsWithEntrypoint('/partner/search', value)) {
+    public async * searchRecipients (
+        value: string,
+        fromUserAccount?: UserAccount,
+    ): AsyncIterable<t.IRecipient> {
+        for await (const elt of this.searchRecipientsWithEntrypoint(
+            '/partner/search', value, fromUserAccount,
+        )) {
             yield elt
         }
     }
@@ -283,20 +292,27 @@ export abstract class BackendAbstract {
     }
 
 
-    private async * searchRecipientsWithEntrypoint (entrypoint: string, value: string): AsyncIterable<t.IRecipient> {
+    private async * searchRecipientsWithEntrypoint (
+        entrypoint: string,
+        value: string,
+        fromUserAccount?: UserAccount,
+    ): AsyncIterable<t.IRecipient> {
         let offset = 0
         const limit = 30
         while (true) {
             const partners = await this.backends.odoo.$get(entrypoint, {
                 value: value,
                 backend_keys: [this.internalId],
+                ...(fromUserAccount
+                    ? { sender_wallet_ident: fromUserAccount.internalId }
+                    : {}),
                 offset,
                 limit,
                 order: 'is_favorite desc, name',
             })
             for (const partnerData of partners.rows) {
                 const backendRecipients =
-                    this.makeRecipients(partnerData)
+                    this.makeRecipients(partnerData, fromUserAccount)
                 for (const recipient of backendRecipients) {
                     yield recipient
                 }
@@ -342,3 +358,61 @@ export const Transaction = Record(BridgeObject, {
     },
 })
 
+
+
+/* @skip-prod-transpilation */
+if (import.meta.vitest) {
+    const { describe, it, expect, vi } = import.meta.vitest
+
+    /**
+     * Backend ``comchain:Test`` whose recipients record the user
+     * account they were built for.
+     */
+    class TestBackend extends BackendAbstract {
+        httpRequest = vi.fn()
+        base64Encode = vi.fn()
+        persistentStore = { get: vi.fn(), set: vi.fn(), del: vi.fn() } as any
+        async requestLogin () {}
+        requestLocalPassword = vi.fn()
+        splitMemoSupport = false
+        makeRecipients (jsonData: t.JsonData, fromUserAccount?: UserAccount) {
+            return [{ jsonData, fromUserAccount }] as any
+        }
+    }
+
+    function makeBackend () {
+        const odoo = {
+            $get: vi.fn(async (..._args: any[]): Promise<any> => ({ rows: [{ name: 'Bob' }] })),
+        }
+        const backend = new TestBackend({ odoo }, { currency_uri: 'comchain://Test' })
+        return { backend, odoo }
+    }
+
+    async function collect (recipients: AsyncIterable<any>) {
+        const result = []
+        for await (const recipient of recipients) result.push(recipient)
+        return result
+    }
+
+    describe('BackendAbstract.searchRecipients source wallet', () => {
+
+        it('sends the source wallet and binds the recipients to it', async () => {
+            const { backend, odoo } = makeBackend()
+            const source = { internalId: 'comchain:bbbb' } as any
+
+            const [recipient] = await collect(backend.searchRecipients('bob', source))
+
+            expect(odoo.$get.mock.calls[0][1].sender_wallet_ident).toBe('comchain:bbbb')
+            expect(recipient.fromUserAccount).toBe(source)
+        })
+
+        it('sends no source wallet when none is given', async () => {
+            const { backend, odoo } = makeBackend()
+
+            const [recipient] = await collect(backend.searchRecipients('bob'))
+
+            expect(odoo.$get.mock.calls[0][1]).not.toHaveProperty('sender_wallet_ident')
+            expect(recipient.fromUserAccount).toBeUndefined()
+        })
+    })
+}
