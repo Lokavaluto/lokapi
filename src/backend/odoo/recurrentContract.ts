@@ -96,15 +96,9 @@ export default class RecurrentContract extends BridgeObject {
     }
 
     public async delete(): Promise<boolean> {
-        const currencyId = this.parent.getCurrencyId()
-        const backendType = this.parent.internalId.split(':')[0]
-        const currency_uri = `${backendType}:${currencyId}`
-
         const res = await this.parent.lccApi.$delete(
             "/payment_request_recurrent_contract/delete-payment-request-recurrent-contracts",
             {
-                wallet_uri: this.parent.internalId,
-                currency_uri: currency_uri,
                 payment_request_ids: [this.id],
             }
         )

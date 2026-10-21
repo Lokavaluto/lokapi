@@ -81,15 +81,9 @@ export default class PaymentRequest extends BridgeObject {
     }
 
     private async _updateStatus(status: string, message?: string) {
-        const currencyId = this.parent.getCurrencyId()
-        const backendType = this.parent.internalId.split(':')[0]
-        const currency_uri = `${backendType}:${currencyId}`
-
         const res = await this.parent.lccApi.$post(
             "/payment_request/update-payment-request",
             {
-                wallet_uri: this.parent.internalId,
-                currency_uri: currency_uri,
                 payment_request_id: this.id,
                 status,
                 message,
