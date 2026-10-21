@@ -3,6 +3,7 @@ import { legacyToUri, parseUri } from '../uri'
 
 import * as t from '../type'
 import { Record } from '../record'
+import type UserAccount from './odoo/userAccount'
 
 /**
  * Base object to implement common API between data from
@@ -212,7 +213,22 @@ export abstract class BackendAbstract {
         return results.reduce((a: boolean, b: boolean) => a || b, false)
     }
 
-    abstract makeRecipients (jsonData: t.JsonData): t.IRecipient[]
+    /**
+     * Build the recipients of a partner's wallets in this backend.
+     *
+     * @param jsonData partner data returned by the administrative
+     *   backend
+     * @param fromUserAccount optional user account of this backend
+     *   the recipients are paid from. Without it, backends supporting
+     *   several user accounts choose one only when this is
+     *   unambiguous.
+     *
+     * @returns t.IRecipient[]
+     */
+    abstract makeRecipients (
+        jsonData: t.JsonData,
+        fromUserAccount?: UserAccount,
+    ): t.IRecipient[]
 
     /**
      * Get list of Recipients (contacts with an account information
