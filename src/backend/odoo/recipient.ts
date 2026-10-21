@@ -28,6 +28,40 @@ export default abstract class Recipient extends Contact implements t.IRecipient 
         return buildWalletUri(engine, currencyIdent, this.ident)
     }
 
+    /**
+     * Whether ``walletRef`` designates this recipient's wallet.
+     *
+     * ``walletRef`` is either a wallet backend key
+     * (``<engine>:<wallet ident>``, where a ``@<host>`` suffix is
+     * ignored as the administrative backend does) or a wallet URI in
+     * this recipient's currency.
+     */
+    public isWalletDesignatedBy (walletRef: string): boolean {
+        let walletKey = walletRef
+        if (walletRef.includes('://')) {
+            const { engine, currencyIdent, resource } = parseUri(walletRef)
+            if (
+                resource?.kind !== 'wallet' ||
+                currencyIdent !== parseUri(this.parent.uri).currencyIdent
+            ) {
+                return false
+            }
+            walletKey = `${engine}:${resource.ident}`
+        }
+        return (
+            this.normalizeWalletKey(walletKey.split('@', 1)[0]) ===
+            this.normalizeWalletKey(this.userAccountInternalId)
+        )
+    }
+
+    /**
+     * Normalize a wallet backend key before comparing it. Backends
+     * whose wallet identifiers have several spellings override it.
+     */
+    protected normalizeWalletKey (walletKey: string): string {
+        return walletKey
+    }
+
     abstract prepareTransfer (
         amount: string,
         senderMemo: string,
@@ -125,4 +159,50 @@ export default abstract class Recipient extends Contact implements t.IRecipient 
             throw err
         }
     }
+}
+
+
+/* @skip-prod-transpilation */
+if (import.meta.vitest) {
+    const { describe, it, expect } = import.meta.vitest
+
+    /** Recipient whose wallet is ``comchain:abcd`` in currency ``Test``. */
+    class TestRecipient extends Recipient {
+        fromUserAccount = null as any
+        userAccountInternalId = 'comchain:abcd'
+        ident = 'abcd'
+        async prepareTransfer () { return [] }
+    }
+
+    function designates (walletRef: string) {
+        const recipient = new TestRecipient({}, { uri: 'comchain://Test' }, {})
+        return recipient.isWalletDesignatedBy(walletRef)
+    }
+
+    describe('Recipient.isWalletDesignatedBy', () => {
+
+        it('accepts its wallet backend key', () => {
+            expect(designates('comchain:abcd')).toBe(true)
+        })
+
+        it('ignores a host suffix, as the administrative backend does', () => {
+            expect(designates('comchain:abcd@host.example.com')).toBe(true)
+        })
+
+        it('refuses another wallet', () => {
+            expect(designates('comchain:dddd')).toBe(false)
+        })
+
+        it('accepts its wallet URI in its currency', () => {
+            expect(designates('comchain://Test/wallet/abcd')).toBe(true)
+        })
+
+        it('refuses its wallet URI in another currency', () => {
+            expect(designates('comchain://Other/wallet/abcd')).toBe(false)
+        })
+
+        it('refuses a URI that is not a wallet URI', () => {
+            expect(designates('comchain://Test/user/abcd')).toBe(false)
+        })
+    })
 }

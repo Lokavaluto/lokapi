@@ -326,13 +326,19 @@ export abstract class BackendAbstract {
      * Get recipient (contact with an account information that can
      * receive money from me) matching given data.
      *
-     * @param data internal key required by the backend
+     * @param data internal key required by the backend: ``rp``, the
+     *   partner, and ``rpb``, the wallet of the recipient
+     * @param fromUserAccount optional user account of this backend
+     *   paying the recipient, which is bound to it
      *
      * @throws {RequestFailed, APIRequestFailed, InvalidCredentials, InvalidJson}
      *
      * @returns Promise<t.IRecipient>
      */
-    public async searchRecipientByUri(data: t.JsonData): Promise<t.IRecipient> {
+    public async searchRecipientByUri(
+        data: t.JsonData,
+        fromUserAccount?: UserAccount,
+    ): Promise<t.IRecipient> {
         let partner = await this.backends.odoo.$get(
             '/partner/get_recipient_by_uri',
             {
@@ -340,12 +346,22 @@ export abstract class BackendAbstract {
                 backend_keys: [ this.internalId ],
             }
         )
-        // XXXvlab: ``.makeRecipients()`` returns a list that
-        // de-duplicate the actual partner data along the multiple
-        // backends possible there is a shift of the API to enforce
-        // single valued partner data. So here we know it'll return
-        // only one recipient.
-        return this.makeRecipients(partner)[0]
+        // The partner data lists all the partner's wallets of this
+        // backend: only keep the requested one.
+        const walletRef = data.rpb as string
+        let recipients = this.makeRecipients(partner, fromUserAccount)
+        if (walletRef) {
+            recipients = recipients.filter(
+                (recipient) => recipient.isWalletDesignatedBy(walletRef),
+            )
+        }
+        if (recipients.length !== 1) {
+            throw new Error(
+                `Expected one wallet of the recipient for ${walletRef}, ` +
+                    `got ${recipients.length}`,
+            )
+        }
+        return recipients[0]
     }
 }
 
@@ -375,8 +391,15 @@ if (import.meta.vitest) {
         async requestLogin () {}
         requestLocalPassword = vi.fn()
         splitMemoSupport = false
+        // Wallet keys of the partner's recipients
+        walletKeys = ['comchain:dddd']
         makeRecipients (jsonData: t.JsonData, fromUserAccount?: UserAccount) {
-            return [{ jsonData, fromUserAccount }] as any
+            return this.walletKeys.map((walletKey) => ({
+                walletKey,
+                jsonData,
+                fromUserAccount,
+                isWalletDesignatedBy: (walletRef: string) => walletRef === walletKey,
+            })) as any
         }
     }
 
@@ -413,6 +436,40 @@ if (import.meta.vitest) {
 
             expect(odoo.$get.mock.calls[0][1]).not.toHaveProperty('sender_wallet_ident')
             expect(recipient.fromUserAccount).toBeUndefined()
+        })
+    })
+
+    describe('BackendAbstract.searchRecipientByUri', () => {
+
+        it('returns the designated wallet of the partner, paid from the source', async () => {
+            const { backend, odoo } = makeBackend()
+            backend.walletKeys = ['comchain:dddd', 'comchain:eeee']
+            const source = { internalId: 'comchain:bbbb' } as any
+
+            const recipient: any = await backend.searchRecipientByUri(
+                { rp: 7, rpb: 'comchain:eeee' }, source,
+            )
+
+            expect(recipient.walletKey).toBe('comchain:eeee')
+            expect(recipient.fromUserAccount).toBe(source)
+            expect(odoo.$get.mock.calls[0][1].data).toEqual({ rp: 7, rpb: 'comchain:eeee' })
+        })
+
+        it('refuses when no wallet of the partner is designated', async () => {
+            const { backend } = makeBackend()
+
+            await expect(backend.searchRecipientByUri(
+                { rp: 7, rpb: 'comchain:ffff' },
+            )).rejects.toThrow('got 0')
+        })
+
+        it('refuses when several wallets of the partner are designated', async () => {
+            const { backend } = makeBackend()
+            backend.walletKeys = ['comchain:dddd', 'comchain:dddd']
+
+            await expect(backend.searchRecipientByUri(
+                { rp: 7, rpb: 'comchain:dddd' },
+            )).rejects.toThrow('got 2')
         })
     })
 }

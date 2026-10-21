@@ -135,6 +135,7 @@ export interface IRecipient extends IContact {
         recipientMemo: string,
         signal: AbortSignal,
     ): Promise<ITransaction[]>
+    isWalletDesignatedBy(walletRef: string): boolean
 }
 
 

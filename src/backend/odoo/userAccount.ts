@@ -151,6 +151,17 @@ export default abstract class UserAccount extends BridgeObject {
 
 
     /**
+     * Get the recipient designated by ``data`` (see the backend's
+     * ``searchRecipientByUri``), paid from this user account.
+     *
+     * @returns Promise<t.IRecipient>
+     */
+    public async searchRecipientByUri (data: t.JsonData): Promise<t.IRecipient> {
+        return this.parent.searchRecipientByUri(data, this)
+    }
+
+
+    /**
      * Search all recipients without restriction rules.
      *
      * This is the per-user-account counterpart of the backend-level
@@ -460,6 +471,18 @@ if (import.meta.vitest) {
 
             expect(recipients).toEqual(['recipient'])
             expect(backend.searchRecipients).toHaveBeenCalledWith('bob', account)
+        })
+
+        it('looks a recipient up paid from this account', async () => {
+            const { account } = makeAccount()
+            const backend = (account as any).parent
+            backend.searchRecipientByUri = vi.fn(async () => 'recipient')
+
+            expect(await account.searchRecipientByUri({ rp: 7, rpb: 'cyclos:bob' }))
+                .toBe('recipient')
+            expect(backend.searchRecipientByUri).toHaveBeenCalledWith(
+                { rp: 7, rpb: 'cyclos:bob' }, account,
+            )
         })
 
         it('binds all-recipient search results to this account', async () => {
