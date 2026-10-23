@@ -38,6 +38,16 @@ export default abstract class UserAccount extends BridgeObject {
     }
 
     /**
+     * Recipient of the currency's safe wallet, used for reconversions,
+     * paid from this user account, or ``null`` when this account may not
+     * reconvert.
+     */
+    get safeWalletRecipient () {
+        if (!this._hasAuthorizedAction('reconvert')) return null
+        return this.parent.getSafeWalletRecipient(this)
+    }
+
+    /**
      * LCC API client pre-configured with this user account's
      * identity header.  Use for ``wallet/*`` and ``recipient/*``
      * endpoints.
@@ -483,6 +493,25 @@ if (import.meta.vitest) {
             expect(backend.searchRecipientByUri).toHaveBeenCalledWith(
                 { rp: 7, rpb: 'cyclos:bob' }, account,
             )
+        })
+
+        it('gives the safe wallet recipient paid from this account', () => {
+            const { account } = makeAccount()
+            const backend = (account as any).parent
+            backend.getSafeWalletRecipient = vi.fn(() => 'safe recipient')
+            ;(account as any).jsonData.authorized_actions = ['reconvert']
+
+            expect(account.safeWalletRecipient).toBe('safe recipient')
+            expect(backend.getSafeWalletRecipient).toHaveBeenCalledWith(account)
+        })
+
+        it('gives no safe wallet recipient when this account may not reconvert', () => {
+            const { account } = makeAccount()
+            const backend = (account as any).parent
+            backend.getSafeWalletRecipient = vi.fn(() => 'safe recipient')
+
+            expect(account.safeWalletRecipient).toBeNull()
+            expect(backend.getSafeWalletRecipient).not.toHaveBeenCalled()
         })
 
         it('binds all-recipient search results to this account', async () => {

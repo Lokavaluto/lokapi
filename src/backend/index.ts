@@ -60,6 +60,16 @@ export abstract class BackendAbstract {
     }
 
     get safeWalletRecipient () {
+        return this.getSafeWalletRecipient()
+    }
+
+    /**
+     * Get the recipient of the currency's safe wallet, used for
+     * reconversions, paid from ``fromUserAccount`` when given.
+     *
+     * @returns t.IRecipient or ``null`` when there is no safe wallet
+     */
+    public getSafeWalletRecipient (fromUserAccount?: UserAccount) {
         const recipientData = this.jsonData?.safe_wallet_recipient
         if (!recipientData) {
             return null
@@ -70,7 +80,7 @@ export abstract class BackendAbstract {
                     'have an account in current backend')
             return null
         }
-        const recipients = this.makeRecipients(recipientData)
+        const recipients = this.makeRecipients(recipientData, fromUserAccount)
         if (recipients.length > 1)
             throw new Error("Received more than 1 safe wallet")
         if (recipients.length === 0)
@@ -470,6 +480,43 @@ if (import.meta.vitest) {
             await expect(backend.searchRecipientByUri(
                 { rp: 7, rpb: 'comchain:dddd' },
             )).rejects.toThrow('got 2')
+        })
+    })
+
+    describe('BackendAbstract.getSafeWalletRecipient', () => {
+
+        function makeBackendWithSafeWallet () {
+            const backend = new TestBackend({ odoo: {} }, {
+                currency_uri: 'comchain://Test',
+                safe_wallet_recipient: {
+                    name: 'Safe', monujo_backends: { 'comchain:Test': ['5afe'] },
+                },
+            })
+            backend.walletKeys = ['comchain:5afe']
+            return backend
+        }
+
+        it('binds the safe wallet recipient to the given account', () => {
+            const backend = makeBackendWithSafeWallet()
+            const source = { internalId: 'comchain:bbbb' } as any
+
+            const recipient: any = backend.getSafeWalletRecipient(source)
+
+            expect(recipient.walletKey).toBe('comchain:5afe')
+            expect(recipient.fromUserAccount).toBe(source)
+        })
+
+        it('is built without source by the safeWalletRecipient getter', () => {
+            const recipient: any = makeBackendWithSafeWallet().safeWalletRecipient
+
+            expect(recipient.walletKey).toBe('comchain:5afe')
+            expect(recipient.fromUserAccount).toBeUndefined()
+        })
+
+        it('is null without safe wallet', () => {
+            const { backend } = makeBackend()
+
+            expect(backend.getSafeWalletRecipient()).toBeNull()
         })
     })
 }
