@@ -129,6 +129,8 @@ export interface IContact extends IBridge {
 
 
 export interface IRecipient extends IContact {
+    readonly walletLabel?: string | null
+    readonly hasSiblingWallets?: boolean
     prepareTransfer(
         amount: string,
         senderMemo: string,

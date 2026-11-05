@@ -14,6 +14,7 @@ import { legacyToUri, parseUri } from './uri'
 import { BackendAbstract, Transaction } from './backend'
 import { getHostOrUrlParts } from './rest'
 import { LccApiClient } from './rest/lccApi'
+import * as walletLabel from './walletLabel'
 
 
 abstract class LokAPIAbstract extends OdooRESTAbstract {
@@ -424,7 +425,7 @@ abstract class LokAPIAbstract extends OdooRESTAbstract {
 }
 
 
-export { LokAPIAbstract, LccApiClient, e, t, RestExc }
+export { LokAPIAbstract, LccApiClient, e, t, RestExc, walletLabel }
 
 
 /* @skip-prod-transpilation */

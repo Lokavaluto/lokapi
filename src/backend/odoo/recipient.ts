@@ -17,6 +17,22 @@ export default abstract class Recipient extends Contact implements t.IRecipient 
      */
     abstract ident: string
 
+    /** Public name of this destination wallet, absent on older servers. */
+    get walletLabel (): string | null {
+        return this.jsonData.odoo?.wallet_labels?.[this.parent.internalId]?.[this.ident] || null
+    }
+
+    /**
+     * Whether the owner of this wallet has other wallets of the same
+     * currency among those returned with this recipient, for instance
+     * in a search result. An application can then name an unnamed
+     * wallet to tell it apart from the others.
+     */
+    get hasSiblingWallets (): boolean {
+        const idents = this.jsonData.odoo?.monujo_backends?.[this.parent.internalId]
+        return Array.isArray(idents) && idents.length > 1
+    }
+
     /**
      * Full wallet URI for this recipient.
      *
@@ -178,6 +194,71 @@ if (import.meta.vitest) {
         const recipient = new TestRecipient({}, { uri: 'comchain://Test' }, {})
         return recipient.isWalletDesignatedBy(walletRef)
     }
+
+    describe('Recipient.walletLabel', () => {
+        function makeRecipient (odoo: any) {
+            return new TestRecipient({}, { uri: 'comchain://Test', internalId: 'comchain:Test' }, { odoo })
+        }
+
+        it('selects the exact wallet label within its currency, keeping the partner name', () => {
+            const recipient = makeRecipient({
+                name: 'Alice',
+                wallet_labels: {
+                    'comchain:Test': { other: 'Personal', abcd: 'Shop' },
+                    'comchain:Other': { abcd: 'Other currency' },
+                },
+            })
+            expect(recipient.walletLabel).toBe('Shop')
+            expect(recipient.name).toBe('Alice')
+        })
+
+        it('does not borrow another wallet or currency label', () => {
+            expect(makeRecipient({ wallet_labels: {
+                'comchain:Test': { other: 'Personal' },
+                'comchain:Other': { abcd: 'Other currency' },
+            } }).walletLabel).toBeNull()
+        })
+
+        it('supports unnamed wallets and older server responses', () => {
+            expect(makeRecipient({}).walletLabel).toBeNull()
+            expect(makeRecipient({ wallet_labels: {} }).walletLabel).toBeNull()
+            expect(makeRecipient({ wallet_labels: {
+                'comchain:Test': { abcd: '' },
+            } }).walletLabel).toBeNull()
+        })
+
+        it('reads updated metadata after a rename', () => {
+            const data = { wallet_labels: { 'comchain:Test': { abcd: 'Shop' } } }
+            const recipient = makeRecipient(data)
+            data.wallet_labels['comchain:Test'].abcd = 'Workshop'
+            expect(recipient.walletLabel).toBe('Workshop')
+        })
+    })
+
+    describe('Recipient.hasSiblingWallets', () => {
+        function makeRecipient (odoo: any) {
+            return new TestRecipient({}, { uri: 'comchain://Test', internalId: 'comchain:Test' }, { odoo })
+        }
+
+        it('tells when the owner has other wallets of the currency in the same result', () => {
+            expect(makeRecipient({
+                monujo_backends: { 'comchain:Test': ['abcd', 'other'] },
+            }).hasSiblingWallets).toBe(true)
+        })
+
+        it('ignores a single wallet, other currencies and older server responses', () => {
+            expect(makeRecipient({
+                monujo_backends: { 'comchain:Test': ['abcd'] },
+            }).hasSiblingWallets).toBe(false)
+            expect(makeRecipient({
+                monujo_backends: {
+                    'comchain:Test': ['abcd'],
+                    'comchain:Other': ['abcd', 'other'],
+                },
+            }).hasSiblingWallets).toBe(false)
+            expect(makeRecipient({}).hasSiblingWallets).toBe(false)
+        })
+    })
 
     describe('Recipient.isWalletDesignatedBy', () => {
 

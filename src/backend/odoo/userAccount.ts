@@ -1,9 +1,15 @@
 import { BridgeObject } from '..'
+import { e as httpRequestExc } from '@0k/types-request'
 import { t } from '../..'
 import { singleton } from '../../cache'
 import { buildUserUri, parseUri } from '../../uri'
 import { LccApiClient } from '../../rest/lccApi'
-import { PermissionDenied } from '../../exception'
+import { InvalidWalletLabel, PermissionDenied } from '../../exception'
+import {
+    checkWalletLabelFormat,
+    normalizeWalletLabel,
+    walletLabelErrorFromResponse,
+} from '../../walletLabel'
 import PaymentRequest from './paymentRequest'
 import RecurrentContract from './recurrentContract'
 
@@ -45,6 +51,45 @@ export default abstract class UserAccount extends BridgeObject {
     get safeWalletRecipient () {
         if (!this._hasAuthorizedAction('reconvert')) return null
         return this.parent.getSafeWalletRecipient(this)
+    }
+
+    /**
+     * Name given to this wallet by its owner, or ``null``.
+     */
+    get label (): string | null {
+        return this.jsonData?.label || null
+    }
+
+    /**
+     * Name this wallet through the LCC API ``POST
+     * /wallet/<ident>/label`` endpoint. The name is sent normalised
+     * and the one stored by the server is kept.
+     *
+     * @param label  New name of the wallet
+     * @param caller  Optional caller account, for an admin naming
+     *     another user's wallet.  Defaults to ``this``.
+     *
+     * @throws {InvalidWalletLabel} before any request when the name
+     *     format is invalid, or when the server refuses it (e.g.
+     *     ``not-unique``).
+     * @throws {RequestFailed, APIRequestFailed, InvalidCredentials, InvalidJson}
+     */
+    public async setLabel (label: string, caller?: UserAccount): Promise<void> {
+        const reason = checkWalletLabelFormat(label)
+        if (reason) throw new InvalidWalletLabel(reason)
+        let result
+        try {
+            result = await (caller || this).lccApi.$post(
+                `/wallet/${this.ident}/label`,
+                { label: normalizeWalletLabel(label) },
+                'wallet/0',
+            )
+        } catch (err) {
+            const serverReason = walletLabelErrorFromResponse(err)
+            if (serverReason) throw new InvalidWalletLabel(serverReason, err.data)
+            throw err
+        }
+        this.jsonData.label = result.label
     }
 
     /**
@@ -525,6 +570,63 @@ if (import.meta.vitest) {
             for await (const _recipient of account.searchAllRecipients('bob')) {}
 
             expect(backend.makeRecipients).toHaveBeenCalledWith({ name: 'Bob' }, account)
+        })
+    })
+
+    describe('UserAccount wallet label', () => {
+
+        it('exposes the wallet label, or null without one', () => {
+            const { account } = makeAccount()
+            expect(account.label).toBeNull()
+            ;(account as any).jsonData.label = 'Shop'
+            expect(account.label).toBe('Shop')
+        })
+
+        it('names the wallet and keeps the label returned by the server', async () => {
+            const { account } = makeAccount()
+            const $post = vi.fn(async () => ({ label: 'Shop' }))
+            Object.defineProperty(account, 'lccApi', { value: { $post } })
+
+            await account.setLabel('  Shop  ')
+
+            expect($post).toHaveBeenCalledWith(
+                '/wallet/alice/label', { label: 'Shop' }, 'wallet/0',
+            )
+            expect(account.label).toBe('Shop')
+        })
+
+        it('refuses an invalid name before any request', async () => {
+            const { account } = makeAccount()
+            const $post = vi.fn()
+            Object.defineProperty(account, 'lccApi', { value: { $post } })
+
+            for (const [label, reason] of [
+                ['  ', 'required'], ['a/b', 'invalid-characters'],
+                ['x'.repeat(31), 'too-long'],
+            ]) {
+                await expect(account.setLabel(label)).rejects.toMatchObject({
+                    name: 'InvalidWalletLabel', reason,
+                })
+            }
+            expect($post).not.toHaveBeenCalled()
+        })
+
+        it('turns a server refusal into InvalidWalletLabel', async () => {
+            const { account } = makeAccount()
+            const refusal = new httpRequestExc.HttpError(
+                400, 'BAD REQUEST',
+                JSON.stringify({ code: 400, description: '<p>[label-not-unique] Taken.</p>' }),
+                null,
+            )
+            const other = new httpRequestExc.HttpError(500, 'ERROR', '{}', null)
+            const $post = vi.fn()
+                .mockRejectedValueOnce(refusal)
+                .mockRejectedValueOnce(other)
+            Object.defineProperty(account, 'lccApi', { value: { $post } })
+
+            await expect(account.setLabel('Shop')).rejects.toBeInstanceOf(InvalidWalletLabel)
+            await expect(account.setLabel('Shop')).rejects.toBe(other)
+            expect(account.label).toBeNull()
         })
     })
 }
