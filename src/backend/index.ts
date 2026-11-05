@@ -107,11 +107,7 @@ export abstract class BackendAbstract {
     }
 
     public async hasUserAccountValidationRights (): Promise<boolean> {
-        const [admin, financial] = await Promise.all([
-            this.hasUserAccountValidationRightsForAdministrativeBackend(),
-            this.hasUserAccountValidationRightsForFinancialBackend(),
-        ])
-        return admin && financial
+        return (await this.getUserAccountsWithRight('activate')).length > 0
     }
 
 
@@ -154,11 +150,7 @@ export abstract class BackendAbstract {
     }
 
     public async hasCreditRequestValidationRights (): Promise<boolean> {
-        const [admin, financial] = await Promise.all([
-            this.hasCreditRequestValidationRightsForAdministrativeBackend(),
-            this.hasCreditRequestValidationRightsForFinancialBackend(),
-        ])
-        return admin && financial
+        return (await this.getUserAccountsWithRight('validate-credit-request')).length > 0
     }
 
 
@@ -280,11 +272,7 @@ export abstract class BackendAbstract {
      * @returns Promise<boolean>
      */
     public async canSetPermissions (): Promise<boolean> {
-        const [admin, financial] = await Promise.all([
-            this.canSetPermissionsForAdministrativeBackend(),
-            this.canSetPermissionsForFinancialBackend(),
-        ])
-        return admin && financial
+        return (await this.getUserAccountsWithRight('set-permissions')).length > 0
     }
 
 
@@ -298,7 +286,22 @@ export abstract class BackendAbstract {
      * @returns Promise<boolean>
      */
     public async canSearchAllRecipients (): Promise<boolean> {
-        return this._hasAuthorizedAction("search-all-recipients")
+        return (await this.getUserAccountsWithRight('search-all-recipients')).length > 0
+    }
+
+    /** Both administrative and financial rights must belong to the same wallet. */
+    public async getUserAccountsWithRight (action: string): Promise<UserAccount[]> {
+        const methods = {
+            'activate': 'hasUserAccountValidationRights',
+            'validate-credit-request': 'hasCreditRequestValidationRights',
+            'set-permissions': 'canSetPermissions',
+            'search-all-recipients': 'canSearchAllRecipients',
+        }
+        const method = methods[action]
+        if (!method) throw new Error(`Unknown admin action: ${action}`)
+        const accounts = Object.values(this.userAccounts) as UserAccount[]
+        const allowed = await Promise.all(accounts.map(a => a[method]?.() ?? false))
+        return accounts.filter((_, i) => allowed[i])
     }
 
 
@@ -517,6 +520,36 @@ if (import.meta.vitest) {
             const { backend } = makeBackend()
 
             expect(backend.getSafeWalletRecipient()).toBeNull()
+        })
+    })
+}
+
+
+/* @skip-prod-transpilation */
+if (import.meta.vitest) {
+    const { describe, it, expect, vi } = import.meta.vitest
+    describe('admin rights belong to one wallet', () => {
+        it('does not combine administrative rights on A with financial rights on B', async () => {
+            const { default: AccountClass } = await import('./odoo/userAccount')
+            const backend: any = Object.create(BackendAbstract.prototype)
+            const wallets = [true, false].map(admin => {
+                const account: any = Object.create(AccountClass.prototype)
+                account.jsonData = { active: true, authorized_actions: admin
+                    ? ['activate', 'validate-credit-request', 'search-all-recipients'] : [] }
+                account.hasUserAccountValidationRightsForFinancialBackend = vi.fn(async () => !admin)
+                account.hasCreditRequestValidationRightsForFinancialBackend = vi.fn(async () => !admin)
+                account.canSetPermissionsForFinancialBackend = vi.fn(async () => !admin)
+                return account
+            })
+            Object.defineProperty(backend, 'userAccounts', { value: wallets })
+            expect(await backend.hasUserAccountValidationRights()).toBe(false)
+            expect(await backend.hasCreditRequestValidationRights()).toBe(false)
+            expect(await backend.canSetPermissions()).toBe(false)
+            wallets[0].hasCreditRequestValidationRightsForFinancialBackend.mockResolvedValue(true)
+            expect(await backend.getUserAccountsWithRight('validate-credit-request')).toEqual([wallets[0]])
+            wallets[0].jsonData.active = false
+            expect(await backend.hasCreditRequestValidationRights()).toBe(false)
+            expect(await backend.canSearchAllRecipients()).toBe(false)
         })
     })
 }

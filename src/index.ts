@@ -239,53 +239,29 @@ abstract class LokAPIAbstract extends OdooRESTAbstract {
         }
     }
 
+    /** Compatibility entrypoint: require one eligible admin wallet per currency. */
     public async getStagingUserAccounts () {
-        const backends = await this.getBackends()
-        const partners = await this.$get('/partner/accounts', {
-            backend_keys: Object.keys(backends),
-        })
-        const accounts = []
-        const markBackend = Object.keys(backends).length > 1
-        partners.rows.forEach((partnerData: any) => {
-            Object.keys(partnerData.monujo_backends).forEach(
-                (backendId: string) => {
-                    if (!backends[backendId]?.jsonData?.accounts?.length) {
-                        return  // don't have this backend anyway
-                    }
-                    const backendRecipients = backends[backendId].makeRecipients(
-                        partnerData
-                    )
-                    backendRecipients.forEach((account: any) => {
-                        account.markBackend = markBackend
-                        accounts.push(account)
-                    })
-                }
-            )
-        })
-        return accounts
+        return this.getAdminWalletItems('activate', 'getStagingUserAccounts')
     }
 
     public async getCreditRequests () {
-        const backends = await this.getBackends()
-        let requests = await this.$get('/partner/credit-requests', {
-            backend_keys: Object.keys(backends),
-        })
+        return this.getAdminWalletItems('validate-credit-request', 'getCreditRequests')
+    }
 
-        const creditRequests = []
-        const markBackend = Object.keys(backends).length > 1
-        await Promise.all(requests.map(async (partnerData: any) => {
-            const backendId = partnerData.monujo_backend[0]
-            if (!backends[backendId]?.jsonData?.accounts?.length) {
-                // don't have this backend nor user account on this backend anyway
-                return
+    private async getAdminWalletItems (action: string, method: string) {
+        const backends = Object.values(await this.getBackends()) as any[]
+        const result = []
+        for (const backend of backends) {
+            const accounts = await backend.getUserAccountsWithRight(action)
+            if (accounts.length > 1) {
+                throw new Error('Select the admin wallet explicitly')
             }
-            const backendCreditRequest = await backends[backendId].makeCreditRequest(
-                partnerData
-            )
-            backendCreditRequest.markBackend = markBackend
-            creditRequests.push(backendCreditRequest)
-        }))
-        return creditRequests
+            if (!accounts.length) continue
+            const items = await accounts[0][method]()
+            items.forEach(item => { item.markBackend = backends.length > 1 })
+            result.push(...items)
+        }
+        return result
     }
 
 

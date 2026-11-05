@@ -190,6 +190,54 @@ export default abstract class UserAccount extends BridgeObject {
     }
 
 
+    /** Pending recipients bound to this admin wallet, never an arbitrary sibling. */
+    public async getStagingUserAccounts (): Promise<t.IRecipient[]> {
+        if (!(await this.hasUserAccountValidationRights())) {
+            throw new PermissionDenied('This wallet cannot validate account creation')
+        }
+        const accounts: t.IRecipient[] = []
+        const limit = 30
+        for (let offset = 0; ; offset += limit) {
+            const partners = await this.lccApi.$get('/wallet/pending', {
+                offset, limit, order: 'name',
+            }, 'wallet/0')
+            for (const data of partners.rows) {
+                accounts.push(...this.parent.makeRecipients(data, this))
+            }
+            if (partners.rows.length < limit) return accounts
+        }
+    }
+
+    /** Credit requests explicitly bound to their issuing admin wallet. */
+    public async getCreditRequests (): Promise<t.ICreditRequest[]> {
+        if (!(await this.hasCreditRequestValidationRights())) {
+            throw new PermissionDenied('This wallet cannot validate credit requests')
+        }
+        let data: any[]
+        let explicitIssuer = true
+        try {
+            data = await this.lccApi.$get('/credit-request/pending', null, 'credit-request/0')
+        } catch (err) {
+            // Only the targetless discovery GET can select legacy mode. Never
+            // reinterpret a refused validation POST as an absent endpoint.
+            if (!(err instanceof httpRequestExc.HttpError) || err.code !== 404) throw err
+            const issuers = await this.parent.getUserAccountsWithRight('validate-credit-request')
+            if (issuers.length !== 1 || issuers[0] !== this) {
+                throw new PermissionDenied('Upgrade the server for multi-wallet credit validation')
+            }
+            explicitIssuer = false
+            data = await this.backends.odoo.$get('/partner/credit-requests', {
+                backend_keys: [this.parent.internalId],
+            })
+        }
+        return Promise.all(data.map(row => {
+            if (row.monujo_backend[0] !== this.parent.internalId) {
+                throw new PermissionDenied('Credit request belongs to another currency')
+            }
+            return this.parent.makeCreditRequest({ ...row, explicit_issuer: explicitIssuer }, this)
+        }))
+    }
+
     /**
      * Search recipients this user account can pay, applying the
      * administrative backend's restriction rules for this account.
@@ -627,6 +675,76 @@ if (import.meta.vitest) {
             await expect(account.setLabel('Shop')).rejects.toBeInstanceOf(InvalidWalletLabel)
             await expect(account.setLabel('Shop')).rejects.toBe(other)
             expect(account.label).toBeNull()
+        })
+    })
+}
+
+
+/* @skip-prod-transpilation */
+if (import.meta.vitest) {
+    const { describe, it, expect, vi } = import.meta.vitest
+    function adminAccount () {
+        const odoo = { $get: vi.fn(), $post: vi.fn() }
+        const backend: any = {
+            uri: 'comchain://Test', internalId: 'comchain:Test',
+            makeRecipients: vi.fn((data, source) => [{ data, source }]),
+            makeCreditRequest: vi.fn(async (data, source) => ({ data, source })),
+            getUserAccountsWithRight: vi.fn(),
+        }
+        class AdminAccount extends UserAccount {
+            ident = 'aaaa'
+            internalId = 'comchain:aaaa'
+            async getAccounts () { return [] }
+        }
+        const account = new AdminAccount({ odoo }, backend, {
+            active: true, authorized_actions: ['activate', 'validate-credit-request'],
+        })
+        backend.getUserAccountsWithRight.mockResolvedValue([account])
+        return { account, backend, odoo }
+    }
+    describe('admin lists bound to a wallet', () => {
+        it('paginates pending wallets and binds each recipient to the selected admin', async () => {
+            const { account, backend, odoo } = adminAccount()
+            odoo.$get.mockResolvedValueOnce({ rows: Array.from({length: 30}, (_, id) => ({id})) })
+                .mockResolvedValueOnce({ rows: [{id: 31}] })
+            const result = await account.getStagingUserAccounts()
+            expect(result).toHaveLength(31)
+            expect(odoo.$get.mock.calls[1][1].offset).toBe(30)
+            expect(odoo.$get.mock.calls[0][2].headers['X-Lokapi-Caller-User-Uri'])
+                .toBe('comchain://Test/user/aaaa')
+            expect(backend.makeRecipients).toHaveBeenLastCalledWith({id:31}, account)
+        })
+        it('binds credit requests to the issuer and rejects another currency', async () => {
+            const { account, backend, odoo } = adminAccount()
+            const row = { credit_id: 1, monujo_backend: ['comchain:Test', 'bbbb'] }
+            odoo.$get.mockResolvedValue([row])
+            await account.getCreditRequests()
+            expect(backend.makeCreditRequest).toHaveBeenCalledWith({...row, explicit_issuer:true}, account)
+            odoo.$get.mockResolvedValue([{...row, monujo_backend:['comchain:Other','bbbb']}])
+            await expect(account.getCreditRequests()).rejects.toThrow('another currency')
+        })
+        it('refuses unauthorized wallets before any request', async () => {
+            const { account, odoo } = adminAccount()
+            ;(account as any).jsonData.authorized_actions = []
+            await expect(account.getCreditRequests()).rejects.toThrow('cannot validate')
+            await expect(account.getStagingUserAccounts()).rejects.toThrow('cannot validate')
+            expect(odoo.$get).not.toHaveBeenCalled()
+        })
+        it('does not fall back after a permission error', async () => {
+            const { account, odoo } = adminAccount()
+            odoo.$get.mockRejectedValue(new httpRequestExc.HttpError(403, 'Forbidden', '', {}))
+            await expect(account.getCreditRequests()).rejects.toThrow('Forbidden')
+            expect(odoo.$get).toHaveBeenCalledTimes(1)
+        })
+        it('allows legacy discovery only with one eligible issuer', async () => {
+            const { account, backend, odoo } = adminAccount()
+            odoo.$get.mockRejectedValueOnce(new httpRequestExc.HttpError(404, 'Missing', '', {}))
+                .mockResolvedValueOnce([{ credit_id: 1, monujo_backend:['comchain:Test','bbbb'] }])
+            await account.getCreditRequests()
+            expect(backend.makeCreditRequest.mock.calls[0][0].explicit_issuer).toBe(false)
+            odoo.$get.mockRejectedValueOnce(new httpRequestExc.HttpError(404, 'Missing', '', {}))
+            backend.getUserAccountsWithRight.mockResolvedValue([account, {}])
+            await expect(account.getCreditRequests()).rejects.toThrow('Upgrade the server')
         })
     })
 }
