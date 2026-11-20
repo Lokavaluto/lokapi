@@ -62,6 +62,10 @@ export interface ITransaction extends IBridge {
     description: string
     id: string
     related: string
+    /** Public name of the wallet of the other party, when it has one. */
+    readonly relatedWalletLabel?: string | null
+    /** Whether the owner of that wallet has several in this currency. */
+    readonly relatedWalletHasSiblings?: boolean
 }
 
 
@@ -76,6 +80,12 @@ export interface IPaymentRequest extends IBridge {
     creatorWalletUri: string
     senderWalletUri: string
     receiverWalletUri: string
+    readonly creatorWalletLabel?: string | null
+    readonly senderWalletLabel?: string | null
+    readonly receiverWalletLabel?: string | null
+    readonly senderWalletHasSiblings?: boolean
+    readonly receiverWalletHasSiblings?: boolean
+    readonly relatedWalletLabel?: string | null
 
     cancel(): Promise<void>
     refuse(reason: string): Promise<void>
@@ -94,6 +104,12 @@ export interface IRecurrentContract extends IBridge {
     creatorWalletUri: string
     senderWalletUri: string
     receiverWalletUri: string
+    readonly creatorWalletLabel?: string | null
+    readonly senderWalletLabel?: string | null
+    readonly receiverWalletLabel?: string | null
+    readonly senderWalletHasSiblings?: boolean
+    readonly receiverWalletHasSiblings?: boolean
+    readonly relatedWalletLabel?: string | null
     dateStart: string | null
     dateEnd: string | null
     recurringRuleType: RecurringRuleType

@@ -64,6 +64,42 @@ export default class PaymentRequest extends BridgeObject {
         return this.jsonData.sender_name || this.senderWalletUri
     }
 
+    /**
+     * Public names of the wallets of this payment request: a person can
+     * have several wallets. ``null`` for a wallet without name, or
+     * with a server that does not send them.
+     */
+    get creatorWalletLabel() {
+        return this.jsonData.creator_wallet_label || null
+    }
+
+    get senderWalletLabel() {
+        return this.jsonData.sender_wallet_label || null
+    }
+
+    get receiverWalletLabel() {
+        return this.jsonData.receiver_wallet_label || null
+    }
+
+    /** Public name of the wallet of the other party (see ``related``). */
+    get relatedWalletLabel() {
+        return this.isSender ? this.receiverWalletLabel : this.senderWalletLabel
+    }
+
+    /**
+     * Whether the owner of the wallet has several wallets in this
+     * currency: an application then names the wallet next to its owner,
+     * and shows the owner alone otherwise. ``false`` with a server that
+     * does not tell.
+     */
+    get senderWalletHasSiblings() {
+        return this.jsonData.sender_wallet_has_siblings === true
+    }
+
+    get receiverWalletHasSiblings() {
+        return this.jsonData.receiver_wallet_has_siblings === true
+    }
+
     get description() {
         return this.message
     }
@@ -96,4 +132,68 @@ export default class PaymentRequest extends BridgeObject {
         }
         return
     }
+}
+
+
+/* @skip-prod-transpilation */
+if (import.meta.vitest) {
+    const { describe, it, expect } = import.meta.vitest
+
+    const makePaymentRequest = (data: any) => new PaymentRequest(
+        {}, { internalId: 'comchain:aaaa' }, {
+            creator_wallet_uri: 'comchain:aaaa',
+            sender_wallet_uri: 'comchain:bbbb',
+            receiver_wallet_uri: 'comchain:aaaa',
+            ...data,
+        },
+    )
+
+    describe('PaymentRequest wallet names', () => {
+
+        it('exposes the public names of the wallets', () => {
+            const record = makePaymentRequest({
+                creator_wallet_label: 'Shop',
+                sender_wallet_label: 'Home',
+                receiver_wallet_label: 'Shop',
+            })
+            expect(record.creatorWalletLabel).toBe('Shop')
+            expect(record.senderWalletLabel).toBe('Home')
+            expect(record.receiverWalletLabel).toBe('Shop')
+        })
+
+        it('names the wallet of the other party', () => {
+            const labels = {
+                sender_wallet_label: 'Home', receiver_wallet_label: 'Shop',
+            }
+            // Received by the wallet of the user: the other party pays
+            expect(makePaymentRequest(labels).relatedWalletLabel).toBe('Home')
+            // Paid by the wallet of the user
+            expect(makePaymentRequest({
+                ...labels,
+                sender_wallet_uri: 'comchain:aaaa',
+                receiver_wallet_uri: 'comchain:bbbb',
+            }).relatedWalletLabel).toBe('Shop')
+        })
+
+        it('has no name for an unnamed wallet or an older server', () => {
+            expect(makePaymentRequest({ sender_wallet_label: '' }).senderWalletLabel).toBeNull()
+            const record = makePaymentRequest({})
+            expect(record.creatorWalletLabel).toBeNull()
+            expect(record.senderWalletLabel).toBeNull()
+            expect(record.receiverWalletLabel).toBeNull()
+            expect(record.relatedWalletLabel).toBeNull()
+        })
+
+        it('tells which owners have several wallets', () => {
+            const record = makePaymentRequest({
+                sender_wallet_has_siblings: true,
+                receiver_wallet_has_siblings: false,
+            })
+            expect(record.senderWalletHasSiblings).toBe(true)
+            expect(record.receiverWalletHasSiblings).toBe(false)
+            // An older server does not tell
+            expect(makePaymentRequest({}).senderWalletHasSiblings).toBe(false)
+            expect(makePaymentRequest({}).receiverWalletHasSiblings).toBe(false)
+        })
+    })
 }
