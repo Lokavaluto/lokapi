@@ -230,7 +230,33 @@ export default abstract class UserAccount extends BridgeObject {
                 backend_keys: [this.parent.internalId],
             })
         }
-        return Promise.all(data.map(row => {
+        return this.makeCreditRequests(data, explicitIssuer)
+    }
+
+    /**
+     * Paid top-ups whose credit failed, bound to this admin wallet: each
+     * gives the reason of the failure. An admin backend that does not
+     * list them gives none.
+     */
+    public async getCreditRequestsInError (): Promise<t.ICreditRequest[]> {
+        if (!(await this.hasCreditRequestValidationRights())) {
+            throw new PermissionDenied('This wallet cannot validate credit requests')
+        }
+        let data: any[]
+        try {
+            data = await this.lccApi.$get('/credit-request/in-error', null, 'credit-request/0')
+        } catch (err) {
+            if (!(err instanceof httpRequestExc.HttpError) || err.code !== 404) throw err
+            return []
+        }
+        return this.makeCreditRequests(data, true)
+    }
+
+    /** Credit requests of this wallet's currency, bound to this wallet. */
+    private makeCreditRequests (
+        rows: any[], explicitIssuer: boolean,
+    ): Promise<t.ICreditRequest[]> {
+        return Promise.all(rows.map(row => {
             if (row.monujo_backend[0] !== this.parent.internalId) {
                 throw new PermissionDenied('Credit request belongs to another currency')
             }
@@ -745,6 +771,28 @@ if (import.meta.vitest) {
             odoo.$get.mockRejectedValueOnce(new httpRequestExc.HttpError(404, 'Missing', '', {}))
             backend.getUserAccountsWithRight.mockResolvedValue([account, {}])
             await expect(account.getCreditRequests()).rejects.toThrow('Upgrade the server')
+        })
+        it('binds credit requests in error to the selected admin wallet', async () => {
+            const { account, backend, odoo } = adminAccount()
+            const row = { credit_id: 1, state: 'error', error_message: 'No gas',
+                monujo_backend: ['comchain:Test', 'bbbb'] }
+            odoo.$get.mockResolvedValue([row])
+            expect(await account.getCreditRequestsInError()).toHaveLength(1)
+            expect(odoo.$get.mock.calls[0][0]).toBe('/credit-request/in-error')
+            expect(odoo.$get.mock.calls[0][2].headers['X-Lokapi-Caller-User-Uri'])
+                .toBe('comchain://Test/user/aaaa')
+            expect(backend.makeCreditRequest).toHaveBeenCalledWith({...row, explicit_issuer:true}, account)
+            odoo.$get.mockResolvedValue([{...row, monujo_backend:['comchain:Other','bbbb']}])
+            await expect(account.getCreditRequestsInError()).rejects.toThrow('another currency')
+        })
+        it('lists no credit request in error with a server that has no such list', async () => {
+            const { account, odoo } = adminAccount()
+            odoo.$get.mockRejectedValue(new httpRequestExc.HttpError(404, 'Missing', '', {}))
+            expect(await account.getCreditRequestsInError()).toEqual([])
+            odoo.$get.mockRejectedValue(new httpRequestExc.HttpError(403, 'Forbidden', '', {}))
+            await expect(account.getCreditRequestsInError()).rejects.toThrow('Forbidden')
+            ;(account as any).jsonData.authorized_actions = []
+            await expect(account.getCreditRequestsInError()).rejects.toThrow('cannot validate')
         })
     })
 }
