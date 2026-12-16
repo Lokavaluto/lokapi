@@ -1,3 +1,6 @@
+import type { WalletLabelError } from './walletLabel'
+
+
 export class UrlFromWrongServer extends Error {
     constructor (message) {
         super(message)
@@ -194,5 +197,16 @@ export class InvalidJsonData extends Error {
         super(message)
         this.name = 'InvalidJsonData'
         this.jsonData = jsonData
+    }
+}
+
+
+/** A wallet name was refused, locally or by the server. */
+export class InvalidWalletLabel extends Error {
+    reason: WalletLabelError
+    constructor (reason: WalletLabelError, message?: string) {
+        super(message || `Invalid wallet name (${reason})`)
+        this.name = 'InvalidWalletLabel'
+        this.reason = reason
     }
 }

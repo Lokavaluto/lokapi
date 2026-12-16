@@ -62,10 +62,62 @@ export interface ITransaction extends IBridge {
     description: string
     id: string
     related: string
+    /** Public name of the wallet of the other party, when it has one. */
+    readonly relatedWalletLabel?: string | null
+    /** Whether the owner of that wallet has several in this currency. */
+    readonly relatedWalletHasSiblings?: boolean
 }
 
 
 export interface ICreditRequest extends ITransaction {}
+
+
+export interface IPaymentRequest extends IBridge {
+    id: number
+    amount: string
+    message: string
+    state: string
+    creatorWalletUri: string
+    senderWalletUri: string
+    receiverWalletUri: string
+    readonly creatorWalletLabel?: string | null
+    readonly senderWalletLabel?: string | null
+    readonly receiverWalletLabel?: string | null
+    readonly senderWalletHasSiblings?: boolean
+    readonly receiverWalletHasSiblings?: boolean
+    readonly relatedWalletLabel?: string | null
+
+    cancel(): Promise<void>
+    refuse(reason: string): Promise<void>
+    markAsPaid(txId: string): Promise<void>
+}
+
+
+export type RecurringRuleType = 'daily' | 'weekly' | 'monthly' | 'yearly'
+
+
+export interface IRecurrentContract extends IBridge {
+    id: number
+    amount: string
+    message: string
+    state: string
+    creatorWalletUri: string
+    senderWalletUri: string
+    receiverWalletUri: string
+    readonly creatorWalletLabel?: string | null
+    readonly senderWalletLabel?: string | null
+    readonly receiverWalletLabel?: string | null
+    readonly senderWalletHasSiblings?: boolean
+    readonly receiverWalletHasSiblings?: boolean
+    readonly relatedWalletLabel?: string | null
+    dateStart: string | null
+    dateEnd: string | null
+    recurringRuleType: RecurringRuleType
+    recurringInterval: number
+    nextExecutionDate: string | null
+
+    delete(): Promise<boolean>
+}
 
 
 export interface IContact extends IBridge {
@@ -93,12 +145,15 @@ export interface IContact extends IBridge {
 
 
 export interface IRecipient extends IContact {
+    readonly walletLabel?: string | null
+    readonly hasSiblingWallets?: boolean
     prepareTransfer(
         amount: string,
         senderMemo: string,
         recipientMemo: string,
         signal: AbortSignal,
     ): Promise<ITransaction[]>
+    isWalletDesignatedBy(walletRef: string): boolean
 }
 
 

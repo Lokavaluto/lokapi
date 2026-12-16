@@ -3,6 +3,16 @@ import { BridgeObject } from ".."
 
 export default class CreditRequest extends BridgeObject {
 
+    get issuerWallet() { return this.parent }
+
+    get beneficiaryWallet() {
+        return {
+            uri: this.jsonData.odoo.wallet_uri,
+            label: this.jsonData.odoo.wallet_label || null,
+            ident: this.jsonData.odoo.monujo_backend?.[1],
+        }
+    }
+
     get amount() {
         return this.jsonData.odoo.amount.toString()
     }
